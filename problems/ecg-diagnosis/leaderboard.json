@@ -7,6 +7,20 @@
   },
   "entries": [
     {
+      "submission": "gregorybartolo-resnet1d-ensemble",
+      "author": "gregorybartolo",
+      "title": "Ensemble of four small 1D ResNets on 2.5 s crops of the raw 12 leads",
+      "kind": "entry",
+      "builds_on": "gregorybartolo-resnet1d",
+      "score": 0.9365,
+      "extra": {
+        "macro AUPRC": 0.8417
+      },
+      "seconds": 546,
+      "tree": "6fc4cacf484586273b0e081988dd6370d7cd4ae0",
+      "scored": "2026-12-12"
+    },
+    {
       "submission": "gregorybartolo-resnet1d",
       "author": "gregorybartolo",
       "title": "Small 1D ResNet on 2.5 s crops of the raw 12 leads, sliding-window average at test",
