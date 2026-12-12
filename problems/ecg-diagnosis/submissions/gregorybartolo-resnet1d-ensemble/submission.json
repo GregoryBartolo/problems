@@ -1,0 +1,5 @@
+{
+  "author": "gregorybartolo",
+  "title": "Ensemble of four small 1D ResNets on 2.5 s crops of the raw 12 leads",
+  "builds_on": "gregorybartolo-resnet1d"
+}
