@@ -6,8 +6,9 @@ on:
     paths: ["problems/*/submissions/**", "problems/*/prepare.py", "problems/*/split.csv", "scripts/**", "problems.json"]
   workflow_dispatch:
 
+# Read-only by default. Only the commit job, which runs no submitted code, can write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency: leaderboard
 
@@ -17,12 +18,12 @@ jobs:
     outputs:
       problems: ${{ steps.plan.outputs.problems }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Start from the latest main
         run: git fetch --quiet origin main && git reset --quiet --hard origin/main
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: pip
@@ -30,7 +31,8 @@ jobs:
       - id: plan
         run: echo "problems=$(python scripts/plan.py board)" | tee -a "$GITHUB_OUTPUT"
 
-  score:
+  # Builds the data with the problem's own prepare.py, and is the only job that saves the data cache.
+  data:
     needs: plan
     if: needs.plan.outputs.problems != '[]'
     runs-on: ubuntu-latest
@@ -41,28 +43,70 @@ jobs:
       matrix:
         problem: ${{ fromJson(needs.plan.outputs.problems) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Start from the latest main
+        run: git fetch --quiet origin main && git reset --quiet --hard origin/main
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/${{ matrix.problem }}
+          key: data2-${{ matrix.problem }}-${{ hashFiles(format('problems/{0}/prepare.py', matrix.problem), format('problems/{0}/split.csv', matrix.problem)) }}
+      - name: Prepare and check the data
+        env:
+          P: ${{ matrix.problem }}
+        run: |
+          [ -f "data/$P/X_test.npy" ] || python "problems/$P/prepare.py" "data/$P"
+          mkdir -p sums && python scripts/checksums.py "$P" "data/$P" "sums/$P.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sums-${{ matrix.problem }}
+          path: sums/${{ matrix.problem }}.sha256
+
+  # Runs the submitted code, each submission in its own container (no network, read-only data).
+  score:
+    needs: [plan, data]
+    if: needs.plan.outputs.problems != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        problem: ${{ fromJson(needs.plan.outputs.problems) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       # Runs queue one after the other: start from the latest main, which may hold the previous run's commit.
       - name: Start from the latest main
         run: git fetch --quiet origin main && git reset --quiet --hard origin/main
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-          cache: pip
       - run: pip install -r requirements.txt
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: data/${{ matrix.problem }}
-          key: data-${{ matrix.problem }}-${{ hashFiles(format('problems/{0}/prepare.py', matrix.problem), format('problems/{0}/split.csv', matrix.problem)) }}
+          key: data2-${{ matrix.problem }}-${{ hashFiles(format('problems/{0}/prepare.py', matrix.problem), format('problems/{0}/split.csv', matrix.problem)) }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sums-${{ matrix.problem }}
+          path: expected
       - name: Score new or changed submissions
         env:
           P: ${{ matrix.problem }}
+          CUREBOARD_SANDBOX: "1"
         run: |
-          [ -f "data/$P/X_test.npy" ] || python "problems/$P/prepare.py" "data/$P"
+          python scripts/checksums.py "$P" "data/$P" restored.sha256 && cmp restored.sha256 "expected/$P.sha256"
           python scripts/score.py "$P" "data/$P" --update | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: board-${{ matrix.problem }}
@@ -70,20 +114,26 @@ jobs:
           if-no-files-found: ignore
 
   commit:
-    needs: [plan, score]
+    needs: [plan, data, score]
     if: always() && needs.plan.outputs.problems != '[]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Start from the latest main
         run: git fetch --quiet origin main && git reset --quiet --hard origin/main
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: board-*
           path: boards
-      - name: Commit the leaderboards
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: sums-*
+          path: boards
+      - name: Commit the leaderboards and the data checksums
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -91,9 +141,13 @@ jobs:
           for dir in boards/board-*/; do
             [ -f "$dir/leaderboard.json" ] && cp "$dir/leaderboard.json" "problems/$(basename "$dir" | sed 's/^board-//')/leaderboard.json"
           done
+          for f in boards/sums-*/*.sha256; do
+            [ -f "$f" ] && cp "$f" "problems/$(basename "$f" .sha256)/data.sha256"
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add problems/*/leaderboard.json
+          git add problems/*/data.sha256 2>/dev/null || true
           git diff --cached --quiet && exit 0
           git commit -m "Update leaderboards"
           # Someone may have pushed while this run was scoring: replay this commit on top, then push.

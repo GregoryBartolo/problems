@@ -3,25 +3,31 @@
     python scripts/score.py <problem> <data dir> [submission name ...] [--update]
     python scripts/score.py <problem> --pending
 
-The metrics are in scripts/metrics.py. A submission folder may hold a requirements.txt: it is
-installed before the run.
+The metrics are in scripts/metrics.py. A submission folder may hold a requirements.txt (pinned
+package==version lines, wheels only): it is installed before the run.
+With CUREBOARD_SANDBOX=1 (on GitHub), each submission runs in a container with no network that sees
+only X_train, y_train, X_test and the feature names (scripts/sandbox.py).
 
 Without names, scores every submission. Prints a Markdown table (for the job summary).
 With --update, writes problems/<problem>/leaderboard.json and re-runs only submissions whose
 files changed since they were last scored.
 """
-import datetime, json, pathlib, subprocess, sys, tempfile, time
+import datetime, json, os, pathlib, subprocess, sys, tempfile, time
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from metrics import compute  # noqa: E402
+from sandbox import Sandbox, check_requirements, check_submission, pip_args  # noqa: E402
 
 TIMEOUT = 45 * 60
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
+# Everything after a bare -- is a submission name, never an option.
+argv, rest = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
+options = {a for a in argv if a.startswith("--")}
+args = [a for a in argv if not a.startswith("--")] + rest
 # --pending: only print how many submissions need scoring (no data needed), for the workflows.
-pending_only = "--pending" in sys.argv
-update = "--update" in sys.argv or pending_only
+pending_only = "--pending" in options
+update = "--update" in options or pending_only
 problem = args[0]
 data = pathlib.Path(args[1]) if len(args) > 1 else None
 root = pathlib.Path("problems") / problem
@@ -31,6 +37,8 @@ board = json.loads(board_file.read_text()) if board_file.exists() else {"problem
 known = {e["submission"]: e for e in board["entries"]}
 names = args[2:] if len(args) > 2 else sorted(p.name for p in (root / "submissions").iterdir() if p.is_dir())
 y_test = np.load(data / "y_test.npy").astype(np.float64) if not pending_only else None
+workdir = tempfile.TemporaryDirectory()
+sandbox = Sandbox(workdir.name) if os.environ.get("CUREBOARD_SANDBOX") == "1" and not pending_only else None
 
 
 def tree(path):
@@ -44,16 +52,30 @@ for name in names:
     if not (sub / "solution.py").exists():
         failed.append((name, "no solution.py"))
         continue
-    info = json.loads((sub / "submission.json").read_text()) if (sub / "submission.json").exists() else {}
     h = tree(sub)
     if update and h and known.get(name, {}).get("tree") == h:
         continue
     if pending_only:
         rows.append(name)
         continue
-    extra_reqs = sub / "requirements.txt"
-    if extra_reqs.exists():
-        pip = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", str(extra_reqs)],
+    info, why = check_submission(name, sub)
+    if why:
+        failed.append((name, why))
+        continue
+    req_lines = []
+    if (sub / "requirements.txt").exists():
+        req_lines, why = check_requirements(sub / "requirements.txt")
+        if why:
+            failed.append((name, why))
+            continue
+    env = None
+    if sandbox:
+        env, why = sandbox.environment(name, req_lines)
+        if why:
+            failed.append((name, why))
+            continue
+    elif req_lines:
+        pip = subprocess.run([sys.executable, "-m", "pip", *pip_args(sub / "requirements.txt")],
                              capture_output=True, text=True, timeout=20 * 60)
         if pip.returncode != 0:
             failed.append((name, "requirements.txt: " + (pip.stderr.strip().splitlines() or ["pip failed"])[-1][:300]))
@@ -62,11 +84,18 @@ for name in names:
         out = pathlib.Path(tmp) / "pred.npy"
         start = time.time()
         try:
-            run = subprocess.run([sys.executable, "scripts/run.py", str(sub), str(data), str(out)],
-                                 timeout=TIMEOUT, capture_output=True, text=True)
+            if sandbox:
+                os.chmod(tmp, 0o777)
+                run = sandbox.run(env, sub, data, out, TIMEOUT)
+            else:
+                run = subprocess.run([sys.executable, "scripts/run.py", str(sub), str(data), str(out)],
+                                     timeout=TIMEOUT, capture_output=True, text=True)
         except subprocess.TimeoutExpired:
             failed.append((name, f"longer than {TIMEOUT // 60} minutes"))
             continue
+        finally:
+            if env:
+                sandbox.drop(env)
         if run.returncode != 0:
             failed.append((name, (run.stderr.strip().splitlines() or ["error"])[-1][:300]))
             continue
@@ -80,10 +109,10 @@ for name in names:
     main = meta["metric"]["name"]
     entry = {
         "submission": name,
-        "author": info.get("author", ""),
-        "title": info.get("title", name),
-        "kind": info.get("kind", "entry"),
-        "builds_on": info.get("builds_on", ""),
+        "author": info["author"],
+        "title": info["title"],
+        "kind": info["kind"],
+        "builds_on": info["builds_on"],
         "score": numbers.pop(main),
         "extra": numbers,
         "seconds": seconds,

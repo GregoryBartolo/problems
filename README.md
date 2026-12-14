@@ -94,6 +94,11 @@ and improve it.
   on them, is refused at review. Score on the training set with cross-validation.
 - Environment: Python 3.12 and the packages in `requirements.txt`. Need more (PyTorch, LightGBM...)?
   Put a `requirements.txt` in your submission folder: it is installed before your run. CPU only.
+  One `package==version` per line, wheels only; the only extra index allowed is
+  `--extra-index-url https://download.pytorch.org/whl/cpu`.
+- Your code runs in a container with no network. It sees only `X_train`, `y_train`, `X_test` and the
+  feature names; your folder is read-only, write temporary files to `/tmp`.
+- In `submission.json`, `author` is your GitHub handle and your folder name starts with it.
 - One run must finish within 45 minutes on a standard GitHub runner.
 - No personal data in this repository, ever. Data stays at its source.
 - By contributing, you release your code under the MIT license of this repository.

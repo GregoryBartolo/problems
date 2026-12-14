@@ -38,6 +38,9 @@ of memory to build their arrays.
 
 ## Limits
 The packages in `requirements.txt`, plus any your folder lists in its own `requirements.txt` (installed
-before your run; CPU only, no GPU). One run must finish within 45 minutes on a standard GitHub
+before your run; CPU only, no GPU; one `package==version` per line, wheels only, the PyTorch CPU index
+is the only extra index allowed). On GitHub the code runs in a container with no network: it sees
+only `X_train`, `y_train`, `X_test` and the feature names, the folder is read-only, write to `/tmp`.
+In `submission.json`, `author` is the participant's GitHub handle and the folder name starts with it. One run must finish within 45 minutes on a standard GitHub
 runner (4 CPUs, 16 GB). No personal data in the repository. Results are benchmark scores, not
 medical advice.
