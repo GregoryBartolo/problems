@@ -12,7 +12,7 @@ Without names, scores every submission. Prints a Markdown table (for the job sum
 With --update, writes problems/<problem>/leaderboard.json and re-runs only submissions whose
 files changed since they were last scored.
 """
-import datetime, json, os, pathlib, subprocess, sys, tempfile, time
+import datetime, json, os, pathlib, stat, subprocess, sys, tempfile, time
 
 import numpy as np
 
@@ -39,6 +39,23 @@ names = args[2:] if len(args) > 2 else sorted(p.name for p in (root / "submissio
 y_test = np.load(data / "y_test.npy").astype(np.float64) if not pending_only else None
 workdir = tempfile.TemporaryDirectory()
 sandbox = Sandbox(workdir.name) if os.environ.get("CUREBOARD_SANDBOX") == "1" and not pending_only else None
+
+
+def read_predictions(path):
+    """The predictions file the run wrote: a plain .npy file of finite numbers, never a link to another file
+    (in the sandbox the submission writes it, and a link to y_test.npy would score itself perfect)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise ValueError("no predictions written (or not a plain file)")
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 512 * 1024 * 1024:
+            raise ValueError("the predictions are not a plain file under 512 MB")
+        pred = np.load(f, allow_pickle=False)
+    if not np.issubdtype(pred.dtype, np.number) or not np.isfinite(pred).all():
+        raise ValueError("predict() must return finite numbers")
+    return pred.astype(np.float64)
 
 
 def tree(path):
@@ -85,7 +102,6 @@ for name in names:
         start = time.time()
         try:
             if sandbox:
-                os.chmod(tmp, 0o777)
                 run = sandbox.run(env, sub, data, out, TIMEOUT)
             else:
                 run = subprocess.run([sys.executable, "scripts/run.py", str(sub), str(data), str(out)],
@@ -99,7 +115,11 @@ for name in names:
         if run.returncode != 0:
             failed.append((name, (run.stderr.strip().splitlines() or ["error"])[-1][:300]))
             continue
-        pred = np.load(out)
+        try:
+            pred = read_predictions(out)
+        except ValueError as why:
+            failed.append((name, str(why)))
+            continue
         seconds = round(time.time() - start)
     try:
         numbers = compute(meta, pred, y_test)
