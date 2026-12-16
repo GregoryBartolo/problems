@@ -4,3 +4,12 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # The scoring packages (requirements.txt), in one monthly pull request. Review before merging:
+  # a new numpy or scikit-learn can shift scores slightly between old and new submissions.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      scoring-packages:
+        patterns: ["*"]
