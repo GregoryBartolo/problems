@@ -1,5 +1,5 @@
 {
   "author": "gregorybartolo",
-  "title": "One line: what your model does",
+  "title": "Person-scaled EEG features (boosted + extra trees) and a channel-shared 1D CNN, rank-averaged and centred per person",
   "builds_on": "cureboard-baseline"
 }
