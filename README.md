@@ -88,6 +88,8 @@ and improve it.
 
 ## Rules
 
+- **Your pull request changes only your own folder**, `problems/<problem>/submissions/<your-github-handle>-<short-name>/`.
+  A change to any other file (scripts, workflows, data, another submission) fails the check.
 - **Code is the submission.** The scorer trains and predicts with your code, from scratch. No
   pre-computed predictions, no weights trained elsewhere on the test samples.
 - **The test labels are public at the source** (open data). Code that reads them, or that was tuned

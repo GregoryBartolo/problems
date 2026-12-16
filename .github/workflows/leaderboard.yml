@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths: ["problems/*/submissions/**", "problems/*/prepare.py", "problems/*/split.csv", "scripts/**", "problems.json"]
   workflow_dispatch:
+    inputs:
+      checksums:
+        description: "Also build the data of every problem with no data.sha256 yet, and commit its checksums"
+        type: boolean
+        default: false
 
 # Read-only by default. Only the commit job, which runs no submitted code, can write.
 permissions:
@@ -29,7 +34,12 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - id: plan
-        run: echo "problems=$(python scripts/plan.py board)" | tee -a "$GITHUB_OUTPUT"
+        env:
+          CHECKSUMS: ${{ inputs.checksums }}
+        run: |
+          todo=$(python scripts/plan.py board)
+          [ "$CHECKSUMS" = true ] && todo=$(python -c 'import json,sys; print(json.dumps(sorted(set(json.loads(sys.argv[1])) | set(json.loads(sys.argv[2])))))' "$todo" "$(python scripts/plan.py checksums)")
+          echo "problems=$todo" | tee -a "$GITHUB_OUTPUT"
 
   # Builds the data with the problem's own prepare.py, and is the only job that saves the data cache.
   data:

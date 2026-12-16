@@ -45,14 +45,21 @@ def read_predictions(path):
     """The predictions file the run wrote: a plain .npy file of finite numbers, never a link to another file
     (in the sandbox the submission writes it, and a link to y_test.npy would score itself perfect)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # O_NONBLOCK: a named pipe left in place of the file opens at once (then fails the plain-file check)
+        # instead of blocking the whole scoring job.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         raise ValueError("no predictions written (or not a plain file)")
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_size > 512 * 1024 * 1024:
             raise ValueError("the predictions are not a plain file under 512 MB")
-        pred = np.load(f, allow_pickle=False)
+        try:
+            pred = np.load(f, allow_pickle=False)
+        except Exception:
+            raise ValueError("the predictions are not a readable .npy file")
+    if not isinstance(pred, np.ndarray):
+        raise ValueError("the predictions must be a single .npy array")
     if not np.issubdtype(pred.dtype, np.number) or not np.isfinite(pred).all():
         raise ValueError("predict() must return finite numbers")
     return pred.astype(np.float64)

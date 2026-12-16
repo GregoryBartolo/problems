@@ -1,0 +1,41 @@
+name: Check pull request files
+
+# A participant's pull request may only add or change files in their own submission folders:
+# problems/<problem>/submissions/<their handle>-<name>/. The scoring check of a pull request runs that
+# pull request's own scripts, so a change to scripts/ or .github/ could show any score there.
+# This check comes from main (pull_request_target) and never checks out the pull request's code:
+# it only reads the list of changed files from the API.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only the author's own submission folders
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          case "$AUTHOR" in cureboardhq|"dependabot[bot]") echo "Maintainer pull request: any file may change."; exit 0;; esac
+          handle=$(printf '%s' "$AUTHOR" | tr 'A-Z' 'a-z')
+          printf '%s' "$handle" | grep -Eq '^[a-z0-9-]+$' || { echo "Unexpected author name."; exit 1; }
+          list=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // empty)] | @tsv')
+          # The API lists 3000 files at most: a larger pull request cannot be checked, so it is refused.
+          [ "$(printf '%s\n' "$list" | grep -c .)" -eq "$CHANGED" ] || { echo "Too many files to check ($CHANGED)."; exit 1; }
+          files=$(printf '%s\n' "$list" | tr '\t' '\n' | grep .)
+          outside=$(printf '%s\n' "$files" | grep -Ev "^problems/[a-z0-9-]+/submissions/${handle}-[a-z0-9-]+/[^/]" || true)
+          if [ -n "$outside" ]; then
+            echo "This pull request changes files outside your own submission folders (problems/<problem>/submissions/${handle}-<name>/):"
+            printf '%s\n' "$outside" | sed 's/^/  /'
+            exit 1
+          fi
+          echo "All $(printf '%s\n' "$files" | grep -c .) files are in your own submission folders."
